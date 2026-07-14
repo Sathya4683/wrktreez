@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-
 # Directories that are skipped wholesale (any path whose first segment is in this set,
 # OR any path with a segment equal to one of these).
 DEFAULT_SKIP_DIRS: frozenset[str] = frozenset(
