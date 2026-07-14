@@ -1,4 +1,4 @@
-"""Tests for wrktreez._hook — WorktreeCreate hook entry point."""
+"""Tests for wrktreez._hook — WorktreeCreate / WorktreeRemove hook entry point."""
 
 from __future__ import annotations
 
@@ -19,7 +19,9 @@ def test_creates_worktree_and_syncs(tmp_git_repo: Path, capsys, monkeypatch) -> 
     (tmp_git_repo / "wrktreez.yaml").write_text("copy:\n  - .env\n")
 
     # Patch sys.stdin so the hook receives our payload.
-    payload = json.dumps({"name": "feature-x", "cwd": str(tmp_git_repo)})
+    payload = json.dumps(
+        {"hook_event_name": "WorktreeCreate", "name": "feature-x", "cwd": str(tmp_git_repo)},
+    )
     monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
 
     code = _hook.main()
@@ -44,14 +46,14 @@ def test_creates_worktree_and_syncs(tmp_git_repo: Path, capsys, monkeypatch) -> 
 
 
 def test_rejects_missing_name(tmp_git_repo: Path, monkeypatch) -> None:
-    payload = json.dumps({"cwd": str(tmp_git_repo)})
+    payload = json.dumps({"hook_event_name": "WorktreeCreate", "cwd": str(tmp_git_repo)})
     monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
     code = _hook.main()
     assert code == 1
 
 
 def test_rejects_missing_cwd(tmp_git_repo: Path, monkeypatch) -> None:
-    payload = json.dumps({"name": "x"})
+    payload = json.dumps({"hook_event_name": "WorktreeCreate", "name": "x"})
     monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
     code = _hook.main()
     assert code == 1
@@ -72,7 +74,9 @@ def test_cleans_up_orphan_on_sync_failure(tmp_git_repo: Path, monkeypatch, capsy
     (tmp_git_repo / ".env").write_text("x")
     (tmp_git_repo / "wrktreez.yaml").write_text("copy:\n  - .env\n")
 
-    payload = json.dumps({"name": "to-clean", "cwd": str(tmp_git_repo)})
+    payload = json.dumps(
+        {"hook_event_name": "WorktreeCreate", "name": "to-clean", "cwd": str(tmp_git_repo)},
+    )
     monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
 
     def fake_sync(source, dest, dry_run):
@@ -94,6 +98,68 @@ def test_cleans_up_orphan_on_sync_failure(tmp_git_repo: Path, monkeypatch, capsy
         text=True,
     )
     assert "to-clean" not in result.stdout
+
+
+# --- WorktreeRemove tests ----------------------------------------------------
+
+
+def test_removes_worktree_and_branch(tmp_git_repo: Path, capsys, monkeypatch) -> None:
+    # Set up: simulate an existing worktree + branch.
+    worktree_path = tmp_git_repo / ".claude" / "worktrees" / "leaving"
+    _git(tmp_git_repo, "worktree", "add", str(worktree_path), "-b", "worktree-leaving")
+
+    payload = json.dumps(
+        {"hook_event_name": "WorktreeRemove", "name": "leaving", "cwd": str(tmp_git_repo)},
+    )
+    monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
+
+    code = _hook.main()
+    assert code == 0
+
+    # Worktree + branch gone.
+    assert not worktree_path.exists()
+    result = subprocess.run(
+        ["git", "-C", str(tmp_git_repo), "branch"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "worktree-leaving" not in result.stdout
+
+
+def test_remove_is_best_effort_when_already_gone(tmp_git_repo: Path, monkeypatch) -> None:
+    """Tolerant of worktrees/branches that were already cleaned up."""
+    payload = json.dumps(
+        {"hook_event_name": "WorktreeRemove", "name": "ghost", "cwd": str(tmp_git_repo)},
+    )
+    monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
+
+    # Should NOT raise — idempotent.
+    code = _hook.main()
+    assert code == 0
+
+
+def test_remove_rejects_missing_name(tmp_git_repo: Path, monkeypatch) -> None:
+    payload = json.dumps({"hook_event_name": "WorktreeRemove", "cwd": str(tmp_git_repo)})
+    monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
+    code = _hook.main()
+    assert code == 1
+
+
+def test_remove_rejects_missing_cwd(tmp_git_repo: Path, monkeypatch) -> None:
+    payload = json.dumps({"hook_event_name": "WorktreeRemove", "name": "x"})
+    monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
+    code = _hook.main()
+    assert code == 1
+
+
+def test_rejects_unknown_event(tmp_git_repo: Path, monkeypatch) -> None:
+    payload = json.dumps(
+        {"hook_event_name": "SomethingElse", "name": "x", "cwd": str(tmp_git_repo)},
+    )
+    monkeypatch.setattr("sys.stdin", _FakeStdin(payload))
+    code = _hook.main()
+    assert code == 1
 
 
 class _FakeStdin:

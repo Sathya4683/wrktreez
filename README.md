@@ -36,6 +36,20 @@ copy:
 
 When you run `claude --worktree my-feature`, the hook fires and copies your listed files into the new worktree.
 
+## Cleanup
+
+`wrktreez init` registers two hooks in `.claude/settings.json`:
+
+- **`WorktreeCreate`** — runs `git worktree add` and copies your files
+- **`WorktreeRemove`** — runs `git worktree remove` and deletes the `worktree-<name>` branch
+
+The WorktreeRemove hook fires when Claude Code explicitly removes a worktree (not on normal session exit — Claude Code keeps the worktree around so you can resume with `claude --continue`). To remove a stale worktree manually:
+
+```bash
+git worktree remove --force .claude/worktrees/my-feature
+git branch -D worktree-my-feature
+```
+
 ## Manual sync
 
 ```bash

@@ -1,16 +1,22 @@
-"""WorktreeCreate hook entry point.
+"""Claude Code hook entry points.
 
-Claude Code calls this when a worktree is being created via `--worktree` or
-`isolation: "worktree"`. The hook:
+Claude Code calls this for both `WorktreeCreate` and `WorktreeRemove` events.
+We dispatch on `hook_event_name` from the JSON payload.
 
-1. Reads the JSON payload from stdin (common fields like `cwd`, plus `name`).
-2. Runs `git worktree add` itself (the WorktreeCreate hook REPLACES default git
-   behavior — Claude won't create the worktree for us).
-3. Runs `wrktreez sync` to copy configured files into the new worktree.
-4. Prints the worktree path on stdout (Claude consumes this as the worktree location).
-5. If sync fails, removes the orphan worktree before re-raising.
+WorktreeCreate:
+    1. Reads the JSON payload from stdin (common fields like `cwd`, plus `name`).
+    2. Runs `git worktree add` itself (the hook REPLACES default git behavior).
+    3. Runs `wrktreez sync` to copy configured files into the new worktree.
+    4. Prints the worktree path on stdout (Claude consumes this).
+    5. If sync fails, removes the orphan worktree before re-raising.
 
-All logging goes to stderr; stdout is reserved for the path.
+WorktreeRemove:
+    1. Reads the JSON payload (same fields as WorktreeCreate).
+    2. Runs `git worktree remove --force` to drop the worktree.
+    3. Runs `git branch -D worktree-<name>` to drop the branch.
+    Both steps are best-effort: a worktree that's already gone is not an error.
+
+All logging goes to stderr; stdout is reserved for the WorktreeCreate path.
 """
 
 from __future__ import annotations
@@ -20,12 +26,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from wrktreez.log import error, info
+from wrktreez.log import error, info, warn
 from wrktreez.sync import run as sync_run
 
 
-def main() -> int:  # noqa: PLR0911
-    """Read JSON from stdin, create worktree, sync files, print path. Returns exit code."""
+def main() -> int:
+    """Read JSON from stdin, dispatch to the right handler. Returns exit code."""
     try:
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
@@ -33,27 +39,29 @@ def main() -> int:  # noqa: PLR0911
         error(f"hook received invalid JSON on stdin: {e}")
         return 1
 
-    name = payload.get("name")
-    cwd_raw = payload.get("cwd")
-    if not name or not isinstance(name, str):
-        error("hook payload missing `name`")
-        return 1
-    if not cwd_raw or not isinstance(cwd_raw, str):
-        error("hook payload missing `cwd`")
+    event = payload.get("hook_event_name", "")
+    if event == "WorktreeCreate":
+        return _handle_worktree_create(payload)
+    if event == "WorktreeRemove":
+        return _handle_worktree_remove(payload)
+    error(f"unsupported hook event: {event!r} (expected WorktreeCreate or WorktreeRemove)")
+    return 1
+
+
+def _handle_worktree_create(payload: dict) -> int:
+    """Create the worktree, sync files, print path. Returns exit code."""
+    name, cwd = _require_common_fields(payload)
+    if name is None or cwd is None:
         return 1
 
-    cwd = Path(cwd_raw).resolve()
     worktree_path = cwd / ".claude" / "worktrees" / name
     branch = f"worktree-{name}"
 
     info(f"creating worktree {name} at {worktree_path}")
     try:
-        _run_git(
-            cwd,
-            ["worktree", "add", str(worktree_path), "-b", branch],
-        )
+        _run_git(cwd, ["worktree", "add", str(worktree_path), "-b", branch])
     except subprocess.CalledProcessError as e:
-        error(f"git worktree add failed: {e.stderr.strip()}")
+        error(f"git worktree add failed: {e.stderr.strip().decode()}")
         return 1
 
     # Delegate the copy work to wrktreez.sync. Sync warns on recoverable errors
@@ -76,6 +84,54 @@ def main() -> int:  # noqa: PLR0911
     # Claude Code consumes this stdout as the worktree path.
     print(worktree_path)
     return 0
+
+
+def _handle_worktree_remove(payload: dict) -> int:
+    """Remove the worktree + branch when Claude Code removes it. Best-effort."""
+    name, cwd = _require_common_fields(payload)
+    if name is None or cwd is None:
+        return 1
+
+    worktree_path = cwd / ".claude" / "worktrees" / name
+    branch = f"worktree-{name}"
+
+    # Best-effort: a missing worktree is fine (Claude may have already cleaned up).
+    try:
+        _run_git(cwd, ["worktree", "remove", "--force", str(worktree_path)])
+        info(f"removed worktree {worktree_path}")
+    except subprocess.CalledProcessError as e:
+        stderr = e.stderr.strip().decode()
+        # Exit code 128 with "not a working tree" means already gone — not an error.
+        if "not a working tree" in stderr or "does not exist" in stderr:
+            info(f"worktree already gone: {worktree_path}")
+        else:
+            warn(f"worktree remove failed: {stderr}")
+
+    # Best-effort branch cleanup.
+    try:
+        _run_git(cwd, ["branch", "-D", branch])
+        info(f"deleted branch {branch}")
+    except subprocess.CalledProcessError as e:
+        stderr = e.stderr.strip().decode()
+        if "not found" in stderr or "does not exist" in stderr:
+            info(f"branch already gone: {branch}")
+        else:
+            warn(f"branch delete failed: {stderr}")
+
+    return 0
+
+
+def _require_common_fields(payload: dict) -> tuple[str | None, Path | None]:
+    """Extract and validate `name` (str) and `cwd` (resolved Path). Logs errors."""
+    name = payload.get("name")
+    cwd_raw = payload.get("cwd")
+    if not name or not isinstance(name, str):
+        error("hook payload missing `name`")
+        return None, None
+    if not cwd_raw or not isinstance(cwd_raw, str):
+        error("hook payload missing `cwd`")
+        return None, None
+    return name, Path(cwd_raw).resolve()
 
 
 def _run_git(cwd: Path, args: list[str]) -> None:

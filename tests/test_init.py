@@ -29,9 +29,24 @@ def test_init_writes_yaml_and_settings(tmp_git_repo: Path) -> None:
     assert settings_path.exists()
     data = json.loads(settings_path.read_text())
     assert "hooks" in data
+    # Both hooks are registered.
     assert "WorktreeCreate" in data["hooks"]
-    hook_cmd = data["hooks"]["WorktreeCreate"][0]["hooks"][0]["command"]
-    assert "wrktreez._hook" in hook_cmd
+    assert "WorktreeRemove" in data["hooks"]
+    create_cmd = data["hooks"]["WorktreeCreate"][0]["hooks"][0]["command"]
+    remove_cmd = data["hooks"]["WorktreeRemove"][0]["hooks"][0]["command"]
+    assert "wrktreez._hook" in create_cmd
+    assert "wrktreez._hook" in remove_cmd
+    # Same interpreter for both.
+    assert create_cmd == remove_cmd
+
+
+def test_init_registers_both_hooks_idempotently(tmp_git_repo: Path) -> None:
+    run(path=str(tmp_git_repo), force=False)
+    run(path=str(tmp_git_repo), force=False)
+    settings_path = tmp_git_repo / ".claude" / "settings.json"
+    data = json.loads(settings_path.read_text())
+    assert len(data["hooks"]["WorktreeCreate"]) == 1
+    assert len(data["hooks"]["WorktreeRemove"]) == 1
 
 
 def test_init_preserves_existing_settings_hooks(tmp_git_repo: Path) -> None:

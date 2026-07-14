@@ -72,7 +72,10 @@ def _write_yaml(yaml_path: Path, force: bool) -> None:
 
 
 def _merge_settings(settings_path: Path) -> None:
-    """Merge our WorktreeCreate hook into .claude/settings.json (idempotent)."""
+    """Merge our WorktreeCreate + WorktreeRemove hooks into .claude/settings.json.
+
+    Idempotent: re-running won't duplicate hook entries. Other hooks are preserved.
+    """
     hook_entry = _build_hook_entry()
 
     existing: dict[str, Any] = {}
@@ -93,17 +96,16 @@ def _merge_settings(settings_path: Path) -> None:
     if not isinstance(hooks, dict):
         raise ConfigError(f"{settings_path} `hooks` must be an object")
 
-    # Build the WorktreeCreate array, preserving any existing entries.
-    worktree_create = hooks.get("WorktreeCreate", [])
-    if not isinstance(worktree_create, list):
-        raise ConfigError(f"{settings_path} `hooks.WorktreeCreate` must be a list")
+    changed = False
+    for event in ("WorktreeCreate", "WorktreeRemove"):
+        if not _append_hook_if_missing(hooks, event, hook_entry):
+            continue
+        info(f"settings.json: added wrktreez {event} hook")
+        changed = True
 
-    if _already_has_hook(worktree_create, hook_entry):
-        info("settings.json already contains wrktreez WorktreeCreate hook")
+    if not changed:
+        info("settings.json already contains wrktreez WorktreeCreate + WorktreeRemove hooks")
         return
-
-    worktree_create.append(hook_entry)
-    hooks["WorktreeCreate"] = worktree_create
 
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     settings_path.write_text(
@@ -111,6 +113,18 @@ def _merge_settings(settings_path: Path) -> None:
         encoding="utf-8",
     )
     info(f"updated {settings_path}")
+
+
+def _append_hook_if_missing(hooks: dict[str, Any], event: str, candidate: dict[str, Any]) -> bool:
+    """Append `candidate` to `hooks[event]` if not already present. Returns True if changed."""
+    arr = hooks.get(event, [])
+    if not isinstance(arr, list):
+        raise ConfigError(f"`hooks.{event}` must be a list")
+    if _already_has_hook(arr, candidate):
+        return False
+    arr.append(candidate)
+    hooks[event] = arr
+    return True
 
 
 def _build_hook_entry() -> dict[str, Any]:
@@ -130,10 +144,10 @@ def _build_hook_entry() -> dict[str, Any]:
     }
 
 
-def _already_has_hook(worktree_create: list[Any], candidate: dict[str, Any]) -> bool:
-    """True if `worktree_create` already contains an entry equivalent to `candidate`."""
+def _already_has_hook(arr: list[Any], candidate: dict[str, Any]) -> bool:
+    """True if `arr` already contains an entry equivalent to `candidate`."""
     cand_cmd = candidate["hooks"][0]["command"]
-    for entry in worktree_create:
+    for entry in arr:
         if not isinstance(entry, dict):
             continue
         for h in entry.get("hooks", []):
