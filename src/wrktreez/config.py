@@ -94,8 +94,7 @@ def _safe_load_yaml(text: str, source: Path) -> Any:
 def _validate_top_level(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ConfigError(
-            f"top-level must be a mapping (got {type(raw).__name__}); "
-            "expected at least a `copy:` key",
+            f"top-level must be a mapping (got {type(raw).__name__}); expected at least a `copy:` key",
         )
     unknown = set(raw.keys()) - ALLOWED_TOP_LEVEL_KEYS
     if unknown:
@@ -115,42 +114,48 @@ def _validate_copy(value: Any) -> list[str]:
                 f"only {ALL!r} is allowed as a string value (otherwise `copy` must be a list)",
             )
         return [ALL]
-
     if not isinstance(value, list):
         raise ConfigError(
             f"`copy` must be a list of paths or the string {ALL!r} (got {type(value).__name__})",
         )
     if not value:
         raise ConfigError("`copy` must contain at least one entry")
-
     if ALL in value:
-        if len(value) > 1:
-            extra = [v for v in value if v != ALL]
-            raise ConfigError(
-                f"`copy: {ALL}` is a mode keyword and cannot be combined with explicit entries; "
-                f"remove these: {extra}",
-            )
-        return [ALL]
+        return _validate_copy_with_all(value)
+    return _validate_copy_entries(value)
 
+
+def _validate_copy_with_all(value: list[Any]) -> list[str]:
+    if len(value) > 1:
+        extra = [v for v in value if v != ALL]
+        raise ConfigError(
+            f"`copy: {ALL}` is a mode keyword and cannot be combined with explicit entries; "
+            f"remove these: {extra}",
+        )
+    return [ALL]
+
+
+def _validate_copy_entries(value: list[Any]) -> list[str]:
     out: list[str] = []
     for entry in value:
-        if not isinstance(entry, str):
-            raise ConfigError(
-                f"every `copy` entry must be a string (got {type(entry).__name__}: {entry!r})",
-            )
-        if not entry.strip():
-            raise ConfigError("`copy` entries must not be empty")
-        if entry.startswith("/"):
-            raise ConfigError(
-                f"`copy` entries must be relative paths (no leading `/`): {entry!r}",
-            )
-        if entry == "..":
-            raise ConfigError(f"`copy` entries must not be `..`: {entry!r}")
-        # Reject any segment that is `..` to prevent path traversal.
-        for segment in entry.replace("\\", "/").split("/"):
-            if segment == "..":
-                raise ConfigError(
-                    f"`copy` entries must not contain `..` segments: {entry!r}",
-                )
-        out.append(entry)
+        out.append(_validate_one_entry(entry))
     return out
+
+
+def _validate_one_entry(entry: Any) -> str:
+    if not isinstance(entry, str):
+        raise ConfigError(
+            f"every `copy` entry must be a string (got {type(entry).__name__}: {entry!r})",
+        )
+    if not entry.strip():
+        raise ConfigError("`copy` entries must not be empty")
+    if entry.startswith("/"):
+        raise ConfigError(
+            f"`copy` entries must be relative paths (no leading `/`): {entry!r}",
+        )
+    for segment in entry.replace("\\", "/").split("/"):
+        if segment == "..":
+            raise ConfigError(
+                f"`copy` entries must not contain `..` segments: {entry!r}",
+            )
+    return entry

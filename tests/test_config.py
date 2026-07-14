@@ -151,7 +151,7 @@ def test_find_config_returns_none_when_missing(tmp_path: Path) -> None:
 
 def test_load_with_no_path_search_returns_none(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ConfigError, match="no wrktreez.yaml found"):
+    with pytest.raises(ConfigError, match=r"no wrktreez\.yaml found"):
         load(None)
 
 
