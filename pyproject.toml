@@ -38,8 +38,8 @@ dev = [
 ]
 
 [project.urls]
-"Source" = "https://github.com/example/wrktreez"
-"Issues" = "https://github.com/example/wrktreez/issues"
+"Source" = "https://github.com/Sathya4683/wrktreez"
+"Issues" = "https://github.com/Sathya4683/wrktreez/issues"
 
 # ============================================================================
 # src/ layout — importable as `wrktreez.*` from any consumer
