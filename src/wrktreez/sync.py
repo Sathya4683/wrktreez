@@ -141,9 +141,7 @@ def _match_recursive(root: Path, parts: list[str], out: list[str], accumulated: 
         if _match_recursive(root, rest, out, accumulated):
             found = True
         for entry in sorted(root.iterdir()):
-            if entry.is_dir() and _match_recursive(
-                entry, rest, out, [*accumulated, entry.name]
-            ):
+            if entry.is_dir() and _match_recursive(entry, rest, out, [*accumulated, entry.name]):
                 found = True
     else:
         for entry in sorted(root.iterdir()):
@@ -151,8 +149,6 @@ def _match_recursive(root: Path, parts: list[str], out: list[str], accumulated: 
                 if not rest:
                     out.append("/".join([*accumulated, entry.name]))
                     found = True
-                elif entry.is_dir() and _match_recursive(
-                    entry, rest, out, [*accumulated, entry.name]
-                ):
+                elif entry.is_dir() and _match_recursive(entry, rest, out, [*accumulated, entry.name]):
                     found = True
     return found
