@@ -109,7 +109,7 @@ addopts = [
 filterwarnings = [
     "error",
     'ignore::DeprecationWarning:botocore.*',
-    'ignore::pytest.PyraisableExceptionWarning',
+    'ignore::pytest.PytestUnraisableExceptionWarning',
     'ignore::ResourceWarning',
 ]
 
