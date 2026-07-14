@@ -91,3 +91,9 @@ def _cleanup_orphan_worktree(cwd: Path, worktree_path: Path) -> None:
     except subprocess.CalledProcessError:
         # If removal fails, log but don't raise — we're already in an error path.
         error(f"failed to clean up orphan worktree {worktree_path}")
+
+
+if __name__ == "__main__":
+    # Allows `python3 -m wrktreez._hook` to run the hook directly (the form
+    # written into .claude/settings.json).
+    sys.exit(main())
